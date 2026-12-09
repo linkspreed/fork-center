@@ -1,0 +1,80 @@
+# Scheduled upstream sync for every registered shadow fork.
+# Runs 5 times per day (UTC). Each fork's configuration lives in its own
+# secret FC_FORK_<ID>; the ID is a keyed hash and reveals nothing.
+name: "Fork Center · Sync"
+run-name: "Fork Center · scheduled sync"
+
+on:
+  schedule:
+    - cron: "23 1,6,11,16,21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      ids: ${{ steps.plan.outputs.ids }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: List registered forks
+        id: plan
+        env:
+          FC_TOKEN: ${{ secrets.FC_TOKEN }}
+        run: python3 -m forkcenter plan
+
+  sync:
+    name: Sync
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        id: ${{ fromJSON(needs.plan.outputs.ids) }}
+    concurrency:
+      group: fork-center-${{ matrix.id }}
+      cancel-in-progress: false
+    env:
+      FC_CONFIG: ${{ secrets[format('FC_FORK_{0}', matrix.id)] }}
+      FC_TOKEN: ${{ secrets.FC_TOKEN }}
+      FC_NOTIFY_USER: ${{ secrets.FC_NOTIFY_USER }}
+      FC_WEBHOOK_URL: ${{ secrets.FC_WEBHOOK_URL }}
+      FC_WEBHOOK_KIND: ${{ secrets.FC_WEBHOOK_KIND }}
+      FC_SMTP_HOST: ${{ secrets.FC_SMTP_HOST }}
+      FC_SMTP_PORT: ${{ secrets.FC_SMTP_PORT }}
+      FC_SMTP_USER: ${{ secrets.FC_SMTP_USER }}
+      FC_SMTP_PASSWORD: ${{ secrets.FC_SMTP_PASSWORD }}
+      FC_MAIL_FROM: ${{ secrets.FC_MAIL_FROM }}
+      FC_MAIL_TO: ${{ secrets.FC_MAIL_TO }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Sync fork
+        run: python3 -m forkcenter sync
+
+  keepalive:
+    name: Keepalive
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Keep the schedule active
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -m forkcenter keepalive

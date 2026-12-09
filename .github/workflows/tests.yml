@@ -1,0 +1,18 @@
+# Runs the local test suite (no secrets, no network access to your repos).
+name: "Fork Center · Tests"
+on:
+  push:
+    paths: ["forkcenter/**", "tests/**", ".github/workflows/tests.yml"]
+  pull_request:
+    paths: ["forkcenter/**", "tests/**"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -t . -v

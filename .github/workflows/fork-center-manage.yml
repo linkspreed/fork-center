@@ -1,0 +1,92 @@
+# Manual entry point: paste one or more repository links and run.
+# All inputs are hidden from the public log by the first step of every job.
+name: "Fork Center · Add / Manage"
+run-name: "Fork Center · manage request"
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: "add = create or extend a shadow fork · sync = update now · remove = drop sources from a monorepo · unregister = stop updates"
+        type: choice
+        options: [add, sync, remove, unregister]
+        default: add
+      sources:
+        description: "Source repo link(s), separated by space or comma. Optional #branch and =folder. Leave source AND target empty for stealth mode (secret FC_REQUEST)"
+        type: string
+        required: false
+      target:
+        description: "Target repo (name, owner/name or link). Empty = same name as the source (single repo only)"
+        type: string
+        required: false
+      layout:
+        description: "auto = 1 link → mirror, several → monorepo"
+        type: choice
+        options: [auto, mirror, monorepo]
+        default: auto
+      auto_merge_safe:
+        description: "Merge updates automatically when they touch none of your modified files"
+        type: boolean
+        default: false
+      disable_actions:
+        description: "Disable GitHub Actions in a newly created repo (saves private minutes)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      id: ${{ steps.prep.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Hide request details
+        env:
+          FC_REQUEST: ${{ secrets.FC_REQUEST }}
+        run: python3 -m forkcenter mask-inputs
+      - name: Resolve request
+        id: prep
+        env:
+          FC_TOKEN: ${{ secrets.FC_TOKEN }}
+          FC_SALT: ${{ secrets.FC_SALT }}
+          FC_REQUEST: ${{ secrets.FC_REQUEST }}
+        run: python3 -m forkcenter prepare
+
+  run:
+    name: Run
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Same group as the scheduled sync of this fork → never two writers at once.
+    concurrency:
+      group: fork-center-${{ needs.prepare.outputs.id }}
+      cancel-in-progress: false
+    env:
+      FC_TOKEN: ${{ secrets.FC_TOKEN }}
+      FC_SALT: ${{ secrets.FC_SALT }}
+      FC_EXISTING: ${{ secrets[format('FC_FORK_{0}', needs.prepare.outputs.id)] }}
+      FC_REQUEST: ${{ secrets.FC_REQUEST }}
+      FC_NOTIFY_USER: ${{ secrets.FC_NOTIFY_USER }}
+      FC_WEBHOOK_URL: ${{ secrets.FC_WEBHOOK_URL }}
+      FC_WEBHOOK_KIND: ${{ secrets.FC_WEBHOOK_KIND }}
+      FC_SMTP_HOST: ${{ secrets.FC_SMTP_HOST }}
+      FC_SMTP_PORT: ${{ secrets.FC_SMTP_PORT }}
+      FC_SMTP_USER: ${{ secrets.FC_SMTP_USER }}
+      FC_SMTP_PASSWORD: ${{ secrets.FC_SMTP_PASSWORD }}
+      FC_MAIL_FROM: ${{ secrets.FC_MAIL_FROM }}
+      FC_MAIL_TO: ${{ secrets.FC_MAIL_TO }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Hide request details
+        run: python3 -m forkcenter mask-inputs
+      - name: Execute
+        run: python3 -m forkcenter manage
