@@ -50,8 +50,9 @@ class Git:
             raise GitError(f"git {args[0]} failed (exit {proc.returncode}): {detail}")
         return proc
 
-    def out(self, *args: str, cwd: str | None = None, input: str | None = None) -> str:
-        return self.run(*args, cwd=cwd, input=input).stdout.strip()
+    def out(self, *args: str, cwd: str | None = None, input: str | None = None,
+            env: dict | None = None) -> str:
+        return self.run(*args, cwd=cwd, input=input, env=env).stdout.strip()
 
     def init(self) -> None:
         os.makedirs(self.path, exist_ok=True)
