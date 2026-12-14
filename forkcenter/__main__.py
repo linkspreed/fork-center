@@ -228,7 +228,7 @@ def cmd_manage() -> None:
     repo = gh.get_repo(target)
     extra: list[str] = []
     if repo is None:
-        gh.create_repo(target, f"Private shadow fork managed by Fork Center. Upstream: {licenses}")
+        gh.create_repo(target, f"Private Fork Center mirror. Upstream: {licenses}")
         extra.append("🔒 A new **private** repository was created.")
         if cfg.disable_actions:
             try:
@@ -238,7 +238,6 @@ def cmd_manage() -> None:
                 log.warn(f"Could not disable Actions in the new repository: {exc}")
     elif not repo.get("private"):
         raise ConfigError("The target repository is PUBLIC. Fork Center only uses private repositories.")
-
     outcome = engine.sync(cfg, allow_direct=True, user_initiated=True)
     gh.set_secret(hub, secret_name, cfg.to_json())
     extra.append("🔁 Registered for automatic updates.")

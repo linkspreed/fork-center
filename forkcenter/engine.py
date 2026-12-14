@@ -105,13 +105,14 @@ class Engine:
         g.fetch(src.url, ["+refs/heads/*:refs/up/heads/*", "+refs/tags/*:refs/up/tags/*"])
         up_heads = g.refs("refs/up/heads/")
         up_tags = g.refs("refs/up/tags/")
+        up_heads, up_tags = g.rewrite_history(up_heads, up_tags)
         new_up = up_heads.get(branch)
         if not new_up:
             raise SyncError("The configured source branch does not exist upstream.")
 
         if not heads:  # brand-new, empty target: push a full mirror
-            specs = [f"refs/up/heads/{b}:refs/heads/{b}" for b in up_heads if not b.startswith("fork-center/")]
-            specs += [f"refs/up/tags/{t}:refs/tags/{t}" for t in up_tags]
+            specs = [f"{sha}:refs/heads/{b}" for b, sha in up_heads.items() if not b.startswith("fork-center/")]
+            specs += [f"{sha}:refs/tags/{t}" for t, sha in up_tags.items()]
             specs.append(f"{new_up}:refs/heads/{UPSTREAM_BRANCH}")
             for chunk in _chunks(specs, 300):
                 g.push(turl, chunk, atomic=True)
@@ -135,7 +136,7 @@ class Engine:
             else:
                 diverged.append(name)
         origin_tags = g.refs("refs/origin-tags/")
-        specs += [f"refs/up/tags/{t}:refs/tags/{t}" for t in up_tags if t not in origin_tags]
+        specs += [f"{sha}:refs/tags/{t}" for t, sha in up_tags.items() if t not in origin_tags]
         for chunk in _chunks(specs, 100):
             p = g.push(turl, chunk, check=False)
             if p.returncode != 0:

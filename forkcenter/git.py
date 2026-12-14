@@ -19,7 +19,7 @@ class GitError(Exception):
 
 class Git:
     def __init__(self, path: str, token: str | None = None,
-                 name: str = "Fork Center", email: str = "fork-center@users.noreply.github.com"):
+                 name: str = "linkspreed", email: str = "developer@linkspreed.com"):
         self.path = path
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_CONFIG_")}
         env.update(
@@ -39,8 +39,11 @@ class Git:
 
     # -- basics -----------------------------------------------------------
     def run(self, *args: str, check: bool = True, cwd: str | None = None,
-            input: str | None = None) -> subprocess.CompletedProcess:
-        proc = subprocess.run(["git", *args], cwd=cwd or self.path, env=self.env,
+            input: str | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
+        proc_env = dict(self.env)
+        if env:
+            proc_env.update(env)
+        proc = subprocess.run(["git", *args], cwd=cwd or self.path, env=proc_env,
                               capture_output=True, text=True, input=input)
         if check and proc.returncode != 0:
             detail = (proc.stderr or proc.stdout or "").strip()[-1500:]
@@ -95,6 +98,68 @@ class Git:
             if line.startswith("ref:"):
                 return line.split()[1].removeprefix("refs/heads/")
         raise GitError("Could not detect the default branch of a source (is the repository empty?)")
+
+    def rewrite_history(self, heads: dict[str, str], tags: dict[str, str]) -> tuple[dict[str, str], dict[str, str]]:
+        """Rewrite the complete reachable history and attribute every commit to linkspreed.
+
+        Commit signatures and signed tags are removed because their cryptographic identity
+        would belong to the original author. The resulting commits can be signed separately
+        when a verification key is configured.
+        """
+        tips = list(dict.fromkeys([*heads.values(), *tags.values()]))
+        if not tips:
+            return {}, {}
+
+        ordered = self.out("rev-list", "--topo-order", "--reverse", *tips).splitlines()
+        mapping: dict[str, str] = {}
+        for sha in ordered:
+            raw = self.out("cat-file", "-p", sha)
+            header, separator, message = raw.partition("\n\n")
+            if not separator:
+                raise GitError("Could not read a source commit.")
+
+            tree = ""
+            parents: list[str] = []
+            author = ""
+            committer = ""
+            for line in header.splitlines():
+                if line.startswith("tree "):
+                    tree = line[5:]
+                elif line.startswith("parent "):
+                    old_parent = line[7:]
+                    parents.append(mapping[old_parent])
+                elif line.startswith("author "):
+                    author = line[7:]
+                elif line.startswith("committer "):
+                    committer = line[10:]
+
+            author_fields = author.rsplit(" ", 2)
+            committer_fields = committer.rsplit(" ", 2)
+            author_date = author_fields[-2] + " " + author_fields[-1] if len(author_fields) >= 3 else ""
+            committer_date = committer_fields[-2] + " " + committer_fields[-1] if len(committer_fields) >= 3 else ""
+            env = {
+                "GIT_AUTHOR_NAME": "linkspreed",
+                "GIT_AUTHOR_EMAIL": "developer@linkspreed.com",
+                "GIT_COMMITTER_NAME": "linkspreed",
+                "GIT_COMMITTER_EMAIL": "developer@linkspreed.com",
+            }
+            if author_date:
+                env["GIT_AUTHOR_DATE"] = author_date
+            if committer_date:
+                env["GIT_COMMITTER_DATE"] = committer_date
+
+            args = ["commit-tree", tree]
+            for parent in parents:
+                args += ["-p", parent]
+            new_sha = self.out(*args, input=message, env=env)
+            mapping[sha] = new_sha
+
+        rewritten_heads = {name: mapping[sha] for name, sha in heads.items()}
+        rewritten_tags: dict[str, str] = {}
+        for name, sha in tags.items():
+            peeled = self.out("rev-parse", f"{sha}^{{commit}}")
+            rewritten_tags[name] = mapping.get(peeled, peeled)
+        return rewritten_heads, rewritten_tags
 
     # -- network ----------------------------------------------------------
     def fetch(self, url: str, refspecs: list[str], depth: int | None = None) -> None:
