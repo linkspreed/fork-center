@@ -123,10 +123,8 @@ class Git:
             if object_type != "commit":
                 continue
             raw = self.out("cat-file", "-p", sha)
-            if "\n\n" in raw:
-                header, _, message = raw.split("\n\n", 1)
-            else:
-                header = raw
+            header, separator, message = raw.partition("\n\n")
+            if not separator:
                 message = ""
 
             tree = ""
