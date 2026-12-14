@@ -9,7 +9,7 @@ on:
       operation:
         description: "add = create or extend a shadow fork · sync = update now · remove = drop sources from a monorepo · unregister = stop updates"
         type: choice
-        options: [add, sync, remove, unregister]
+        options: [add, sync, remove, update, unregister]
         default: add
       sources:
         description: "Source repo link(s), separated by space or comma. Optional #branch and =folder. Leave source AND target empty for stealth mode (secret FC_REQUEST)"
@@ -17,6 +17,18 @@ on:
         required: false
       target:
         description: "Target repo (name, owner/name or link). Empty = same name as the source (single repo only)"
+        type: string
+        required: false
+      new_target:
+        description: "Update only: new target repository name or owner/name"
+        type: string
+        required: false
+      old_source:
+        description: "Update only: current source repository link"
+        type: string
+        required: false
+      new_source:
+        description: "Update only: replacement source repository link"
         type: string
         required: false
       layout:

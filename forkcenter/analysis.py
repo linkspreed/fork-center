@@ -166,12 +166,16 @@ def analyze(g: Git, main: str, new: str, workdir: str, message: str,
     return report
 
 
-def try_merge(g: Git, ours: str, theirs: str, workdir: str, message: str) -> str | None:
+def try_merge(g: Git, ours: str, theirs: str, workdir: str, message: str,
+              allow_unrelated: bool = False) -> str | None:
     """Merge `theirs` into `ours` in a scratch worktree. Returns the merge commit or None on conflict."""
     wt = os.path.join(workdir, "branch-merge")
     g.run("worktree", "add", "-q", "--detach", wt, ours)
     try:
-        proc = g.run("merge", "--no-ff", "--no-edit", "-m", message, theirs, cwd=wt, check=False)
+        args = ["merge", "--no-ff", "--no-edit", "-m", message]
+        if allow_unrelated:
+            args.append("--allow-unrelated-histories")
+        proc = g.run(*args, theirs, cwd=wt, check=False)
         if proc.returncode == 0:
             return g.out("rev-parse", "HEAD", cwd=wt)
         g.run("merge", "--abort", cwd=wt, check=False)

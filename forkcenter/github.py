@@ -82,6 +82,9 @@ class GitHub:
         _, data = self.request("PATCH", f"/repos/{full}", fields)
         return data
 
+    def rename_repo(self, full: str, new_name: str) -> dict:
+        return self.update_repo(full, name=new_name)
+
     def disable_actions(self, full: str) -> None:
         self.request("PUT", f"/repos/{full}/actions/permissions", {"enabled": False})
 

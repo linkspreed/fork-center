@@ -24,7 +24,7 @@ from .github import GitHub, GitHubError
 from .notify import Notifier
 from .report import FAILURE_TITLE, failure_body
 
-OPERATIONS = ("add", "sync", "remove", "unregister")
+OPERATIONS = ("add", "sync", "remove", "update", "unregister")
 
 
 # ---------------------------------------------------------------- helpers
@@ -35,7 +35,8 @@ def env(name: str, required: bool = True) -> str:
     return value
 
 
-REQUEST_KEYS = ("operation", "sources", "target", "layout", "auto_merge_safe", "disable_actions")
+REQUEST_KEYS = ("operation", "sources", "target", "new_target", "old_source", "new_source",
+                "layout", "auto_merge_safe", "disable_actions")
 
 
 def read_inputs() -> dict:
@@ -84,7 +85,16 @@ def build_request(inputs: dict) -> Request:
         raise ConfigError("Please paste at least one source repository link")
     for s in sources:
         mask_source(s)
+    old_source = (inputs.get("old_source") or "").strip()
+    new_source = (inputs.get("new_source") or "").strip()
+    if old_source:
+        mask_source(parse_source(old_source))
+    if new_source:
+        mask_source(parse_source(new_source))
     return Request(operation=op, sources=sources, target=None,
+                   new_target=(inputs.get("new_target") or "").strip() or None,
+                   old_source=old_source or None,
+                   new_source=new_source or None,
                    layout=(inputs.get("layout") or "auto"),
                    auto_merge_safe=as_bool(inputs.get("auto_merge_safe"), False),
                    disable_actions=as_bool(inputs.get("disable_actions"), True))
@@ -200,12 +210,57 @@ def cmd_manage() -> None:
         public_summary("remove", outcome, ["✅ Source(s) removed. Their folder disappears via the normal update flow."])
         return
 
+    if req.operation == "update":
+        if not existing:
+            raise ConfigError("This target is not registered in Fork Center")
+
+        if req.old_source or req.new_source:
+            if not req.old_source or not req.new_source:
+                raise ConfigError("Both old_source and new_source are required")
+            old = parse_source(req.old_source)
+            new = parse_source(req.new_source)
+            matches = [s for s in existing.sources if s.same_as(old) or s.url.lower() == old.url.lower()]
+            if not matches:
+                raise ConfigError("The old source link is not registered for this target")
+            index = existing.sources.index(matches[0])
+            new.dir = existing.sources[index].dir
+            existing.sources[index] = new
+
+        old_target = existing.target
+        new_target = existing.target
+        if req.new_target:
+            new_target = parse_target(req.new_target, gh.login())
+            if not new_target:
+                raise ConfigError("Invalid new target")
+            if new_target != old_target:
+                if "/" not in req.new_target and new_target.startswith(gh.login() + "/"):
+                    pass
+                gh.rename_repo(old_target, new_target.split("/", 1)[1])
+                existing.target = new_target
+
+        existing.auto_merge_safe = req.auto_merge_safe
+        outcome = engine.sync(existing, allow_direct=existing.auto_merge_safe, user_initiated=True)
+        gh.set_secret(hub, SECRET_PREFIX + fork_id(env("FC_SALT"), new_target), existing.to_json())
+        if new_target != old_target:
+            gh.delete_secret(hub, secret_name)
+        public_summary("update", outcome, ["✅ Repository settings updated."])
+        return
+
     # ---- add ----
     if existing:
         cfg = existing
         if cfg.layout == "mirror":
-            if req.layout == "monorepo" or len(req.sources) != 1 or not req.sources[0].same_as(cfg.sources[0]):
-                raise ConfigError("This target is a single-repository mirror. Use a new target for a monorepo.")
+            if req.layout == "mirror":
+                if len(req.sources) != 1 or not req.sources[0].same_as(cfg.sources[0]):
+                    raise ConfigError("The mirror source can only be changed with the update operation.")
+            elif req.layout == "monorepo" or len(req.sources) > 1:
+                cfg.layout = "monorepo"
+                cfg.sources[0].dir = cfg.sources[0].dir or cfg.sources[0].repo_name()
+                new = [s for s in req.sources if not any(s.same_as(e) for e in cfg.sources)]
+                assign_dirs(new, cfg.sources)
+                cfg.sources = cfg.sources + new
+            else:
+                raise ConfigError("A single-repository mirror cannot be changed to another source.")
         else:
             if req.layout == "mirror":
                 raise ConfigError("This target is a monorepo; it cannot become a mirror")

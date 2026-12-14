@@ -272,6 +272,9 @@ class Request:
     operation: str
     sources: list[Source] = field(default_factory=list)
     target: str | None = None
+    new_target: str | None = None
+    old_source: str | None = None
+    new_source: str | None = None
     layout: str = "auto"
     auto_merge_safe: bool = False
     disable_actions: bool = True

@@ -154,12 +154,14 @@ class Engine:
     # ------------------------------------------------------------------
     def _monorepo(self, g: Git, cfg: ForkConfig, heads: dict, old_up: str | None, wb: str):
         previous: dict[str, str] = {}
+        is_mirror_migration = False
         if old_up:
             for line in g.out("log", "-1", "--format=%B", old_up).splitlines():
                 if line.startswith(TRAILER):
                     parts = line[len(TRAILER):].split()
                     if len(parts) >= 2:
                         previous[parts[0]] = parts[1]
+            is_mirror_migration = not previous and cfg.layout == "monorepo"
 
         main = heads.get(wb)
         if main and not old_up:  # adding upstream folders into an existing, non-Fork-Center repo
@@ -180,6 +182,22 @@ class Engine:
             entries.append(f"040000 tree {g.tree(sha)}\t{src.dir}")
             states.append(SourceState(src, branch, previous.get(src.dir), sha))
             trailers.append(f"{TRAILER} {src.dir} {sha} {src.web_url()} {branch}")
+
+        if is_mirror_migration and main:
+            wt = os.path.join(os.path.dirname(g.path), "mirror-to-monorepo")
+            g.run("worktree", "add", "-q", "--detach", wt, main)
+            try:
+                g.run("read-tree", "--empty", cwd=wt)
+                g.run("read-tree", "--prefix=" + cfg.sources[0].dir + "/", main, cwd=wt)
+                for i, src in enumerate(cfg.sources[1:], start=1):
+                    sha = g.rev(f"refs/fc/src/{i}")
+                    g.run("read-tree", "--prefix=" + src.dir + "/", sha, cwd=wt)
+                new_tree = g.out("write-tree", cwd=wt)
+            finally:
+                g.run("worktree", "remove", "--force", wt, check=False)
+            message = "Fork Center: mirror converted to monorepo\n\n" + "\n".join(trailers)
+            new_up = g.out("commit-tree", new_tree, "-p", main, "-m", message)
+            return new_up, states
 
         new_tree = g.out("mktree", input="\n".join(entries) + "\n")
         if old_up and g.tree(old_up) == new_tree:
@@ -231,13 +249,23 @@ class Engine:
 
     def _pull_request(self, g, cfg, tmp, turl, heads, wb, old_up, new_up, states, report, up_changed, notes):
         existing = heads.get(UPDATE_BRANCH)
-        if existing is None or existing == new_up or g.is_ancestor(existing, new_up) \
+        main = heads.get(wb)
+        if main and g.merge_base(main, new_up) is None:
+            shared = try_merge(g, main, new_up, tmp, MERGE_MESSAGE, allow_unrelated=True)
+            if shared:
+                g.push(turl, [f"+{shared}:refs/heads/{UPDATE_BRANCH}"])
+                notes.append("The target and upstream histories had no common commit; a merge commit based on your target branch was created.")
+            else:
+                g.push(turl, [f"+{main}:refs/heads/{UPDATE_BRANCH}"])
+                notes.append("The histories had no common commit and could not be merged safely; the update branch now starts from your target branch.")
+        elif existing is None or existing == new_up or g.is_ancestor(existing, new_up) \
                 or (old_up and g.is_ancestor(existing, old_up)):
             if existing != new_up:
                 g.push(turl, [f"+{new_up}:refs/heads/{UPDATE_BRANCH}"])
         else:
             # You committed on the update branch (e.g. resolved conflicts) - never overwrite that work.
-            merged = try_merge(g, existing, new_up, tmp, MERGE_MESSAGE)
+            merged = try_merge(g, existing, new_up, tmp, MERGE_MESSAGE,
+                               allow_unrelated=g.merge_base(existing, new_up) is None)
             if merged:
                 g.push(turl, [f"{merged}:refs/heads/{UPDATE_BRANCH}"])
                 notes.append("You had commits on the update branch; the new upstream changes were merged on top of them.")
