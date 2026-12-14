@@ -107,17 +107,27 @@ class Git:
         would belong to the original author. The resulting commits can be signed separately
         when a verification key is configured.
         """
-        tips = list(dict.fromkeys([*heads.values(), *tags.values()]))
+        tips: list[str] = []
+        for sha in [*heads.values(), *tags.values()]:
+            peeled = self.run("rev-parse", "-q", "--verify", f"{sha}^{{commit}}", check=False)
+            if peeled.returncode == 0 and peeled.stdout.strip():
+                tips.append(peeled.stdout.strip())
+        tips = list(dict.fromkeys(tips))
         if not tips:
             return {}, {}
 
         ordered = self.out("rev-list", "--topo-order", "--reverse", *tips).splitlines()
         mapping: dict[str, str] = {}
         for sha in ordered:
+            object_type = self.out("cat-file", "-t", sha)
+            if object_type != "commit":
+                continue
             raw = self.out("cat-file", "-p", sha)
-            header, separator, message = raw.partition("\n\n")
-            if not separator:
-                raise GitError("Could not read a source commit.")
+            if "\n\n" in raw:
+                header, _, message = raw.split("\n\n", 1)
+            else:
+                header = raw
+                message = ""
 
             tree = ""
             parents: list[str] = []
