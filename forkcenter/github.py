@@ -46,6 +46,11 @@ class GitHub:
             except urllib.error.HTTPError as exc:
                 if exc.code in allow:
                     return exc.code, None
+                if exc.code in (301, 307, 308):
+                    location = exc.headers.get("Location")
+                    if location:
+                        redirect_url = urllib.parse.urljoin(url, location)
+                        return self.request(method, redirect_url, body, allow)
                 text = exc.read().decode(errors="replace")[:500]
                 if exc.code >= 500 and attempt < 3:
                     last = exc
