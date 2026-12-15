@@ -51,10 +51,12 @@ class MirrorTests(Base):
 
         out = self.engine.sync(cfg, allow_direct=True, user_initiated=True)
         self.assertEqual(out.status, "created")
-        self.assertEqual(rev(target, "main"), rev(up.bare, "main"))
-        self.assertEqual(rev(target, "feature"), rev(up.bare, "feature"))
+        self.assertEqual(show(target, "main", "README.md"), "hello")
+        self.assertEqual(show(target, "feature", "feature.txt"), "f")
         self.assertIsNotNone(rev(target, "refs/tags/v1.0"))
-        self.assertEqual(rev(target, "fork-center/upstream"), rev(up.bare, "main"))
+        self.assertEqual(show(target, "fork-center/upstream", "README.md"), "hello")
+        self.assertEqual(git(target, "log", "-1", "--format=%an <%ae>", "main"),
+                         "linkspreed <developer@linkspreed.com>")
 
         self.assertEqual(self.engine.sync(cfg).status, "up-to-date")
 
@@ -73,7 +75,7 @@ class MirrorTests(Base):
         self.assertEqual(out.status, "pr-opened")
         self.assertEqual(out.risk, "low")
         self.assertEqual(show(target, "main", "README.md"), "hello v2")  # main untouched
-        self.assertEqual(rev(target, "fork-center/update"), rev(up.bare, "main"))
+        self.assertEqual(show(target, "fork-center/update", "README.md"), "hello v3")
         self.assertIn("@me", self.gh.prs[0]["body"])
 
         # No upstream change -> nothing new, no spam
@@ -114,7 +116,8 @@ class MirrorTests(Base):
         up.commit({"README.md": "other\n"})
         out = self.engine.sync(cfg, allow_direct=True)
         self.assertEqual(out.status, "merged")
-        self.assertTrue(git(target, "merge-base", "--is-ancestor", rev(up.bare, "main"), "main", check=False) == "")
+        self.assertTrue(git(target, "merge-base", "--is-ancestor",
+                            rev(target, "fork-center/upstream"), "main", check=False) == "")
         content = show(target, "main", "src/app.py")
         self.assertIn("mine 2", content)
         self.assertIn("theirs 35", content)
@@ -127,7 +130,7 @@ class MirrorTests(Base):
         git(up.work, "push", "-q", "-f", "origin", "main")
         out = self.engine.sync(cfg)
         self.assertEqual(out.status, "reset")
-        self.assertEqual(rev(target, "main"), rev(up.bare, "main"))
+        self.assertEqual(show(target, "main", "README.md"), "hello")
 
     def test_user_commits_on_update_branch_are_kept(self):
         up, cfg = self.make()
