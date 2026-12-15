@@ -87,6 +87,21 @@ class GitHub:
         _, data = self.request("PATCH", f"/repos/{full}", fields)
         return data
 
+    def list_repositories(self, owner: str) -> list[dict]:
+        repos: list[dict] = []
+        page = 1
+        while True:
+            query = urllib.parse.urlencode({"per_page": 100, "page": page, "type": "owner"})
+            _, data = self.request(
+                "GET",
+                f"/users/{urllib.parse.quote(owner, safe='')}/repos?{query}",
+            )
+            batch = data or []
+            repos.extend(batch)
+            if len(batch) < 100:
+                return repos
+            page += 1
+
     def rename_repo(self, full: str, new_name: str) -> dict:
         return self.update_repo(full, name=new_name)
 

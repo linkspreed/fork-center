@@ -9,7 +9,7 @@ on:
       operation:
         description: "add = create or extend a shadow fork · sync = update now · remove = drop sources from a monorepo · unregister = stop updates"
         type: choice
-        options: [add, sync, remove, update, unregister]
+        options: [add, sync, remove, update, batch, unregister]
         default: add
       sources:
         description: "Source repo link(s), separated by space or comma. Optional #branch and =folder. Leave source AND target empty for stealth mode (secret FC_REQUEST)"
@@ -29,6 +29,14 @@ on:
         required: false
       new_source:
         description: "Update only: replacement source repository link"
+        type: string
+        required: false
+      batch_owner:
+        description: "Batch only: GitHub username or organization"
+        type: string
+        required: false
+      batch_name_filter:
+        description: "Batch only: substring matched case-insensitively against repository names"
         type: string
         required: false
       layout:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -24,7 +25,7 @@ from .github import GitHub, GitHubError
 from .notify import Notifier
 from .report import FAILURE_TITLE, failure_body
 
-OPERATIONS = ("add", "sync", "remove", "update", "unregister")
+OPERATIONS = ("add", "sync", "remove", "update", "batch", "unregister")
 
 
 # ---------------------------------------------------------------- helpers
@@ -36,7 +37,7 @@ def env(name: str, required: bool = True) -> str:
 
 
 REQUEST_KEYS = ("operation", "sources", "target", "new_target", "old_source", "new_source",
-                "layout", "auto_merge_safe", "disable_actions")
+                "batch_owner", "batch_name_filter", "layout", "auto_merge_safe", "disable_actions")
 
 
 def read_inputs() -> dict:
@@ -91,10 +92,17 @@ def build_request(inputs: dict) -> Request:
         mask_source(parse_source(old_source))
     if new_source:
         mask_source(parse_source(new_source))
+    batch_owner = (inputs.get("batch_owner") or "").strip()
+    batch_name_filter = (inputs.get("batch_name_filter") or "").strip()
+    if op == "batch":
+        if not batch_owner or not batch_name_filter:
+            raise ConfigError("batch requires batch_owner and batch_name_filter")
     return Request(operation=op, sources=sources, target=None,
                    new_target=(inputs.get("new_target") or "").strip() or None,
                    old_source=old_source or None,
                    new_source=new_source or None,
+                   batch_owner=batch_owner,
+                   batch_name_filter=batch_name_filter,
                    layout=(inputs.get("layout") or "auto"),
                    auto_merge_safe=as_bool(inputs.get("auto_merge_safe"), False),
                    disable_actions=as_bool(inputs.get("disable_actions"), True))
@@ -103,6 +111,9 @@ def build_request(inputs: dict) -> Request:
 def resolve_target(req: Request, inputs: dict, login: str) -> str:
     target = parse_target(inputs.get("target") or "", login)
     if not target:
+        if req.operation == "batch":
+            safe_filter = re.sub(r"[^A-Za-z0-9._-]+", "-", req.batch_name_filter).strip(".-") or "repos"
+            target = f"{login}/{req.batch_owner}-{safe_filter}-monorepo"
         if req.operation == "add" and resolve_layout(req.layout, len(req.sources)) == "mirror":
             target = f"{login}/{req.sources[0].repo_name()}"
         else:
@@ -192,6 +203,8 @@ def cmd_manage() -> None:
         if not existing:
             raise ConfigError("This target is not registered in Fork Center")
         outcome = engine.sync(existing, allow_direct=existing.auto_merge_safe, user_initiated=True)
+        if existing.batch_owner and existing.batch_name_filter:
+            gh.set_secret(hub, secret_name, existing.to_json())
         public_summary("sync", outcome)
         return
 
@@ -244,6 +257,47 @@ def cmd_manage() -> None:
         if new_target != old_target:
             gh.delete_secret(hub, secret_name)
         public_summary("update", outcome, ["✅ Repository settings updated."])
+        return
+
+    if req.operation == "batch":
+        cfg = existing or ForkConfig(
+            target=target,
+            layout="monorepo",
+            sources=[],
+            auto_merge_safe=req.auto_merge_safe,
+            disable_actions=req.disable_actions,
+        )
+        cfg.target = target
+        cfg.layout = "monorepo"
+        cfg.auto_merge_safe = req.auto_merge_safe
+        cfg.disable_actions = req.disable_actions
+        cfg.batch_owner = req.batch_owner
+        cfg.batch_name_filter = req.batch_name_filter
+        engine.refresh_batch_sources(cfg)
+        if not cfg.sources:
+            raise ConfigError("No repositories matched the owner and name filter")
+
+        licenses, missing = license_warnings(gh, cfg)
+        repo = gh.get_repo(target)
+        extra: list[str] = []
+        if repo is None:
+            gh.create_repo(target, f"Private Fork Center batch monorepo. Upstream: {licenses}")
+            extra.append("🔒 A new **private** batch monorepo was created.")
+            if cfg.disable_actions:
+                try:
+                    gh.disable_actions(target)
+                    extra.append("⏸️ GitHub Actions are disabled in the new repository.")
+                except GitHubError as exc:
+                    log.warn(f"Could not disable Actions in the new repository: {exc}")
+        elif not repo.get("private"):
+            raise ConfigError("The target repository is PUBLIC. Fork Center only uses private repositories.")
+
+        outcome = engine.sync(cfg, allow_direct=True, user_initiated=True)
+        gh.set_secret(hub, secret_name, cfg.to_json())
+        extra.append(f"🔁 Batch registered: {len(cfg.sources)} matching repository source(s).")
+        if missing:
+            extra.append(f"⚠️ {missing} source(s) have no detectable open-source license.")
+        public_summary("batch", outcome, extra)
         return
 
     # ---- add ----
@@ -329,6 +383,13 @@ def cmd_sync() -> None:
     except Exception as exc:
         _report_failure(gh, engine, cfg, exc)
         raise
+    if cfg.batch_owner and cfg.batch_name_filter:
+        try:
+            hub = env("GITHUB_REPOSITORY")
+            fid = fork_id(env("FC_SALT"), cfg.target)
+            gh.set_secret(hub, SECRET_PREFIX + fid, cfg.to_json())
+        except Exception as exc:
+            log.warn(f"Could not persist refreshed batch source list: {exc}")
     _resolve_failure(gh, cfg)
     log.info(f"Result: {outcome.status}" + (f" (overwrite risk {outcome.risk})" if outcome.risk else ""))
     public_summary("sync", outcome)

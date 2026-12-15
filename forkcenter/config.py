@@ -71,6 +71,8 @@ class ForkConfig:
     notify: str = ""
     auto_merge_safe: bool = False
     disable_actions: bool = True
+    batch_owner: str = ""
+    batch_name_filter: str = ""
     v: int = 1
 
     def to_json(self) -> str:
@@ -90,6 +92,8 @@ class ForkConfig:
             notify=data.get("notify", "") or "",
             auto_merge_safe=bool(data.get("auto_merge_safe", False)),
             disable_actions=bool(data.get("disable_actions", True)),
+            batch_owner=data.get("batch_owner", "") or "",
+            batch_name_filter=data.get("batch_name_filter", "") or "",
             v=int(data.get("v", 1)),
         )
         cfg.validate()
@@ -275,6 +279,8 @@ class Request:
     new_target: str | None = None
     old_source: str | None = None
     new_source: str | None = None
+    batch_owner: str = ""
+    batch_name_filter: str = ""
     layout: str = "auto"
     auto_merge_safe: bool = False
     disable_actions: bool = True

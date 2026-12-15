@@ -12,10 +12,11 @@ from __future__ import annotations
 import os
 import tempfile
 from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from . import log
 from .analysis import analyze, try_merge
-from .config import ForkConfig, mask_config
+from .config import ForkConfig, Source, mask_config
 from .git import Git
 from .notify import Notifier
 from .report import SourceState, pr_body, pr_title, pr_update_comment
@@ -56,8 +57,47 @@ class Engine:
         except Exception:
             return ""
 
+    def refresh_batch_sources(self, cfg: ForkConfig) -> bool:
+        if not cfg.batch_owner or not cfg.batch_name_filter:
+            return False
+        needle = cfg.batch_name_filter.lower()
+        repos = self.gh.list_repositories(cfg.batch_owner)
+        matches = [
+            repo for repo in repos
+            if not repo.get("archived")
+            and not repo.get("disabled")
+            and needle in str(repo.get("name") or "").lower()
+        ]
+        old_urls = {s.url.lower() for s in cfg.sources}
+        new_urls: set[str] = set()
+        sources: list = []
+        existing_dirs = {s.dir.lower(): s.dir for s in cfg.sources if s.dir}
+        for repo in matches:
+            url = str(repo.get("clone_url") or "")
+            if not url:
+                continue
+            new_urls.add(url.lower())
+            existing = next((s for s in cfg.sources if s.url.lower() == url.lower()), None)
+            if existing:
+                sources.append(existing)
+                continue
+            name = str(repo.get("name") or "repo").lstrip(".")
+            dir_name = name
+            base = dir_name
+            n = 2
+            used = {s.dir.lower() for s in sources if s.dir}
+            while dir_name.lower() in used:
+                dir_name = f"{base}-{n}"
+                n += 1
+            sources.append(Source(url=url, dir=dir_name))
+        cfg.sources = sources
+        cfg.layout = "monorepo"
+        cfg.validate()
+        return old_urls != new_urls
+
     # ------------------------------------------------------------------
     def sync(self, cfg: ForkConfig, allow_direct: bool = False, user_initiated: bool = False) -> Outcome:
+        self.refresh_batch_sources(cfg)
         cfg.validate()
         mask_config(cfg)
         repo = self.gh.get_repo(cfg.target)
@@ -172,13 +212,25 @@ class Engine:
                                 + ". Choose another folder with =folder.")
 
         entries, states, trailers = [], [], []
-        for i, src in enumerate(cfg.sources):
+        source_results: dict[int, tuple[str, str, str]] = {}
+
+        def fetch_source(index: int, src: Source) -> tuple[int, str, str, str]:
             branch = src.branch or g.remote_default_branch(src.url)
-            ref = f"refs/fc/src/{i}"
+            ref = f"refs/fc/src/{index}"
             g.fetch(src.url, [f"+refs/heads/{branch}:{ref}"], depth=1)
             sha = g.rev(ref)
             if not sha:
-                raise SyncError("A source branch could not be fetched.")
+                raise SyncError(f"A source branch could not be fetched: {src.web_url()}")
+            return index, branch, sha, ref
+
+        with ThreadPoolExecutor(max_workers=min(8, max(1, len(cfg.sources)))) as pool:
+            futures = [pool.submit(fetch_source, i, src) for i, src in enumerate(cfg.sources)]
+            for future in as_completed(futures):
+                i, branch, sha, ref = future.result()
+                source_results[i] = (branch, sha, ref)
+
+        for i, src in enumerate(cfg.sources):
+            branch, sha, _ = source_results[i]
             entries.append(f"040000 tree {g.tree(sha)}\t{src.dir}")
             states.append(SourceState(src, branch, previous.get(src.dir), sha))
             trailers.append(f"{TRAILER} {src.dir} {sha} {src.web_url()} {branch}")
