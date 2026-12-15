@@ -114,7 +114,7 @@ def resolve_target(req: Request, inputs: dict, login: str) -> str:
         if req.operation == "batch":
             safe_filter = re.sub(r"[^A-Za-z0-9._-]+", "-", req.batch_name_filter).strip(".-") or "repos"
             target = f"{login}/{req.batch_owner}-{safe_filter}-monorepo"
-        if req.operation == "add" and resolve_layout(req.layout, len(req.sources)) == "mirror":
+        elif req.operation == "add" and resolve_layout(req.layout, len(req.sources)) == "mirror":
             target = f"{login}/{req.sources[0].repo_name()}"
         else:
             raise ConfigError("Please enter a target repository (required for monorepos and for "
