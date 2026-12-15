@@ -12,7 +12,6 @@ from __future__ import annotations
 import os
 import tempfile
 from dataclasses import dataclass, field
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from . import log
 from .analysis import analyze, try_merge
@@ -212,25 +211,13 @@ class Engine:
                                 + ". Choose another folder with =folder.")
 
         entries, states, trailers = [], [], []
-        source_results: dict[int, tuple[str, str, str]] = {}
-
-        def fetch_source(index: int, src: Source) -> tuple[int, str, str, str]:
+        for i, src in enumerate(cfg.sources):
             branch = src.branch or g.remote_default_branch(src.url)
-            ref = f"refs/fc/src/{index}"
+            ref = f"refs/fc/src/{i}"
             g.fetch(src.url, [f"+refs/heads/{branch}:{ref}"], depth=1)
             sha = g.rev(ref)
             if not sha:
                 raise SyncError(f"A source branch could not be fetched: {src.web_url()}")
-            return index, branch, sha, ref
-
-        with ThreadPoolExecutor(max_workers=min(8, max(1, len(cfg.sources)))) as pool:
-            futures = [pool.submit(fetch_source, i, src) for i, src in enumerate(cfg.sources)]
-            for future in as_completed(futures):
-                i, branch, sha, ref = future.result()
-                source_results[i] = (branch, sha, ref)
-
-        for i, src in enumerate(cfg.sources):
-            branch, sha, _ = source_results[i]
             entries.append(f"040000 tree {g.tree(sha)}\t{src.dir}")
             states.append(SourceState(src, branch, previous.get(src.dir), sha))
             trailers.append(f"{TRAILER} {src.dir} {sha} {src.web_url()} {branch}")
