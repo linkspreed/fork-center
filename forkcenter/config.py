@@ -281,6 +281,7 @@ class Request:
     new_source: str | None = None
     batch_owner: str = ""
     batch_name_filter: str = ""
+    batch_target_name: str = ""
     layout: str = "auto"
     auto_merge_safe: bool = False
     disable_actions: bool = True

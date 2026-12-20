@@ -39,6 +39,10 @@ on:
         description: "Batch only: substring matched case-insensitively against repository names"
         type: string
         required: false
+      batch_target_name:
+        description: "Batch only: custom target repository name (or owner/name)"
+        type: string
+        required: false
       layout:
         description: "auto = 1 link → mirror, several → monorepo"
         type: choice

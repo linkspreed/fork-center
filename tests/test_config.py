@@ -77,6 +77,18 @@ class ParseTests(unittest.TestCase):
 
 
 class InputTests(unittest.TestCase):
+    def test_batch_custom_target_name(self):
+        from forkcenter.__main__ import build_request, resolve_target
+
+        req = build_request({
+            "operation": "batch",
+            "batch_owner": "acme",
+            "batch_name_filter": "service",
+            "batch_target_name": "my-private-services",
+        })
+        self.assertEqual(req.batch_target_name, "my-private-services")
+        self.assertEqual(resolve_target(req, {}, "me"), "me/my-private-services")
+
     def test_stealth_request(self):
         import json
         from forkcenter.__main__ import read_inputs

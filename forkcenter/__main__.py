@@ -37,7 +37,7 @@ def env(name: str, required: bool = True) -> str:
 
 
 REQUEST_KEYS = ("operation", "sources", "target", "new_target", "old_source", "new_source",
-                "batch_owner", "batch_name_filter", "layout", "auto_merge_safe", "disable_actions")
+                "batch_owner", "batch_name_filter", "batch_target_name", "layout", "auto_merge_safe", "disable_actions")
 
 
 def read_inputs() -> dict:
@@ -94,6 +94,7 @@ def build_request(inputs: dict) -> Request:
         mask_source(parse_source(new_source))
     batch_owner = (inputs.get("batch_owner") or "").strip()
     batch_name_filter = (inputs.get("batch_name_filter") or "").strip()
+    batch_target_name = (inputs.get("batch_target_name") or "").strip()
     if op == "batch":
         if not batch_owner or not batch_name_filter:
             raise ConfigError("batch requires batch_owner and batch_name_filter")
@@ -103,13 +104,15 @@ def build_request(inputs: dict) -> Request:
                    new_source=new_source or None,
                    batch_owner=batch_owner,
                    batch_name_filter=batch_name_filter,
+                   batch_target_name=batch_target_name,
                    layout=(inputs.get("layout") or "auto"),
                    auto_merge_safe=as_bool(inputs.get("auto_merge_safe"), False),
                    disable_actions=as_bool(inputs.get("disable_actions"), True))
 
 
 def resolve_target(req: Request, inputs: dict, login: str) -> str:
-    target = parse_target(inputs.get("target") or "", login)
+    target_input = req.batch_target_name if req.operation == "batch" and req.batch_target_name else inputs.get("target") or ""
+    target = parse_target(target_input, login)
     if not target:
         if req.operation == "batch":
             safe_filter = re.sub(r"[^A-Za-z0-9._-]+", "-", req.batch_name_filter).strip(".-") or "repos"
@@ -151,7 +154,7 @@ def public_summary(title: str, outcome: Outcome | None, extra: list[str] = ()) -
 # ---------------------------------------------------------------- commands
 def cmd_mask_inputs() -> None:
     inputs = read_inputs()
-    for key in ("sources", "target"):
+    for key in ("sources", "target", "batch_target_name"):
         value = inputs.get(key) or ""
         log.mask(value)
         for token in SPLIT_RE.split(value):
