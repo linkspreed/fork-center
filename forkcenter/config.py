@@ -282,6 +282,8 @@ class Request:
     batch_owner: str = ""
     batch_name_filter: str = ""
     batch_target_name: str = ""
+    profile_owner: str = ""
+    profile_target_name: str = ""
     layout: str = "auto"
     auto_merge_safe: bool = False
     disable_actions: bool = True

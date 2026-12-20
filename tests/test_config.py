@@ -77,6 +77,18 @@ class ParseTests(unittest.TestCase):
 
 
 class InputTests(unittest.TestCase):
+    def test_profile_custom_target_name(self):
+        from forkcenter.__main__ import build_request, resolve_target
+
+        req = build_request({
+            "operation": "profile",
+            "profile_owner": "acme",
+            "profile_target_name": "acme-all",
+        })
+        self.assertEqual(req.profile_owner, "acme")
+        self.assertEqual(req.profile_target_name, "acme-all")
+        self.assertEqual(resolve_target(req, {}, "me"), "me/acme-all")
+
     def test_batch_custom_target_name(self):
         from forkcenter.__main__ import build_request, resolve_target
 

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "add = create or extend a shadow fork · sync = update now · remove = drop sources from a monorepo · unregister = stop updates"
+        description: "add = create or extend · sync = update now · batch = filter repos · profile = all repos of one GitHub user · unregister = stop updates"
         type: choice
-        options: [add, sync, remove, update, batch, unregister]
+        options: [add, sync, remove, update, batch, profile, unregister]
         default: add
       sources:
         description: "Source repo link(s), separated by space or comma. Optional #branch and =folder. Leave source AND target empty for stealth mode (secret FC_REQUEST)"
@@ -41,6 +41,14 @@ on:
         required: false
       batch_target_name:
         description: "Batch only: custom target repository name (or owner/name)"
+        type: string
+        required: false
+      profile_owner:
+        description: "Profile only: GitHub username or organization"
+        type: string
+        required: false
+      profile_target_name:
+        description: "Profile only: custom target repository name (or owner/name)"
         type: string
         required: false
       layout:

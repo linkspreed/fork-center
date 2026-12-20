@@ -25,7 +25,7 @@ from .github import GitHub, GitHubError
 from .notify import Notifier
 from .report import FAILURE_TITLE, failure_body
 
-OPERATIONS = ("add", "sync", "remove", "update", "batch", "unregister")
+OPERATIONS = ("add", "sync", "remove", "update", "batch", "profile", "unregister")
 
 
 # ---------------------------------------------------------------- helpers
@@ -37,7 +37,8 @@ def env(name: str, required: bool = True) -> str:
 
 
 REQUEST_KEYS = ("operation", "sources", "target", "new_target", "old_source", "new_source",
-                "batch_owner", "batch_name_filter", "batch_target_name", "layout", "auto_merge_safe", "disable_actions")
+                "batch_owner", "batch_name_filter", "batch_target_name", "profile_owner",
+                "profile_target_name", "layout", "auto_merge_safe", "disable_actions")
 
 
 def read_inputs() -> dict:
@@ -95,9 +96,18 @@ def build_request(inputs: dict) -> Request:
     batch_owner = (inputs.get("batch_owner") or "").strip()
     batch_name_filter = (inputs.get("batch_name_filter") or "").strip()
     batch_target_name = (inputs.get("batch_target_name") or "").strip()
+    profile_owner = (inputs.get("profile_owner") or "").strip()
+    profile_target_name = (inputs.get("profile_target_name") or "").strip()
+    if profile_owner:
+        log.mask(profile_owner)
     if op == "batch":
         if not batch_owner or not batch_name_filter:
             raise ConfigError("batch requires batch_owner and batch_name_filter")
+    if op == "profile":
+        profile_owner = profile_owner or batch_owner
+        profile_target_name = profile_target_name or batch_target_name
+        if not profile_owner:
+            raise ConfigError("profile requires profile_owner")
     return Request(operation=op, sources=sources, target=None,
                    new_target=(inputs.get("new_target") or "").strip() or None,
                    old_source=old_source or None,
@@ -105,18 +115,26 @@ def build_request(inputs: dict) -> Request:
                    batch_owner=batch_owner,
                    batch_name_filter=batch_name_filter,
                    batch_target_name=batch_target_name,
+                   profile_owner=profile_owner,
+                   profile_target_name=profile_target_name,
                    layout=(inputs.get("layout") or "auto"),
                    auto_merge_safe=as_bool(inputs.get("auto_merge_safe"), False),
                    disable_actions=as_bool(inputs.get("disable_actions"), True))
 
 
 def resolve_target(req: Request, inputs: dict, login: str) -> str:
-    target_input = req.batch_target_name if req.operation == "batch" and req.batch_target_name else inputs.get("target") or ""
+    target_input = inputs.get("target") or ""
+    if req.operation == "batch":
+        target_input = req.batch_target_name or target_input
+    elif req.operation == "profile":
+        target_input = req.profile_target_name or target_input
     target = parse_target(target_input, login)
     if not target:
         if req.operation == "batch":
             safe_filter = re.sub(r"[^A-Za-z0-9._-]+", "-", req.batch_name_filter).strip(".-") or "repos"
             target = f"{login}/{req.batch_owner}-{safe_filter}-monorepo"
+        elif req.operation == "profile":
+            target = f"{login}/{req.profile_owner}-profile-monorepo"
         elif req.operation == "add" and resolve_layout(req.layout, len(req.sources)) == "mirror":
             target = f"{login}/{req.sources[0].repo_name()}"
         else:
@@ -154,7 +172,7 @@ def public_summary(title: str, outcome: Outcome | None, extra: list[str] = ()) -
 # ---------------------------------------------------------------- commands
 def cmd_mask_inputs() -> None:
     inputs = read_inputs()
-    for key in ("sources", "target", "batch_target_name"):
+    for key in ("sources", "target", "batch_target_name", "profile_owner", "profile_target_name"):
         value = inputs.get(key) or ""
         log.mask(value)
         for token in SPLIT_RE.split(value):
@@ -262,7 +280,8 @@ def cmd_manage() -> None:
         public_summary("update", outcome, ["✅ Repository settings updated."])
         return
 
-    if req.operation == "batch":
+    if req.operation in ("batch", "profile"):
+        is_profile = req.operation == "profile"
         cfg = existing or ForkConfig(
             target=target,
             layout="monorepo",
@@ -274,18 +293,21 @@ def cmd_manage() -> None:
         cfg.layout = "monorepo"
         cfg.auto_merge_safe = req.auto_merge_safe
         cfg.disable_actions = req.disable_actions
-        cfg.batch_owner = req.batch_owner
-        cfg.batch_name_filter = req.batch_name_filter
+        cfg.batch_owner = req.profile_owner if is_profile else req.batch_owner
+        cfg.batch_name_filter = "*" if is_profile else req.batch_name_filter
         engine.refresh_batch_sources(cfg)
         if not cfg.sources:
+            if is_profile:
+                raise ConfigError("No repositories found for the profile owner")
             raise ConfigError("No repositories matched the owner and name filter")
 
         licenses, missing = license_warnings(gh, cfg)
         repo = gh.get_repo(target)
         extra: list[str] = []
         if repo is None:
-            gh.create_repo(target, f"Private Fork Center batch monorepo. Upstream: {licenses}")
-            extra.append("🔒 A new **private** batch monorepo was created.")
+            kind = "profile" if is_profile else "batch"
+            gh.create_repo(target, f"Private Fork Center {kind} monorepo. Upstream: {licenses}")
+            extra.append(f"🔒 A new **private** {kind} monorepo was created.")
             if cfg.disable_actions:
                 try:
                     gh.disable_actions(target)
@@ -297,7 +319,8 @@ def cmd_manage() -> None:
 
         outcome = engine.sync(cfg, allow_direct=True, user_initiated=True)
         gh.set_secret(hub, secret_name, cfg.to_json())
-        extra.append(f"🔁 Batch registered: {len(cfg.sources)} matching repository source(s).")
+        label = "Profile" if is_profile else "Batch"
+        extra.append(f"🔁 {label} registered: {len(cfg.sources)} matching repository source(s).")
         if missing:
             extra.append(f"⚠️ {missing} source(s) have no detectable open-source license.")
         public_summary("batch", outcome, extra)

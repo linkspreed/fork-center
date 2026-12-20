@@ -57,9 +57,10 @@ class Engine:
             return ""
 
     def refresh_batch_sources(self, cfg: ForkConfig) -> bool:
-        if not cfg.batch_owner or not cfg.batch_name_filter:
+        if not cfg.batch_owner:
             return False
-        needle = cfg.batch_name_filter.lower()
+        filter_text = cfg.batch_name_filter.strip()
+        needle = filter_text.lower() if filter_text not in ("", "*") else ""
         repos = self.gh.list_repositories(cfg.batch_owner)
         matches = [
             repo for repo in repos
